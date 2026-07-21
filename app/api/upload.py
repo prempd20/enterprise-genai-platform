@@ -1,33 +1,58 @@
 from pathlib import Path
 import shutil
 
-from fastapi import APIRouter
-from fastapi import UploadFile
-from fastapi import File
+from fastapi import APIRouter, UploadFile, File, HTTPException, status
 
 from app.services.document_service import DocumentService
+from app.models.upload_response import UploadResponse
 
-router = APIRouter()
+router = APIRouter(
+    prefix="",
+    tags=["Document Upload"]
+)
 
 UPLOAD_DIR = Path("data/uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
-@router.post("/upload")
+@router.post(
+    "/upload",
+    response_model=UploadResponse,
+    summary="Upload a PDF document",
+    description="Upload a PDF, extract text, split it into chunks and prepare it for RAG."
+)
 async def upload_pdf(file: UploadFile = File(...)):
 
-    file_path = UPLOAD_DIR / file.filename
+    # Validate file type
+    if file.content_type != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only PDF files are allowed."
+        )
 
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    try:
+        file_path = UPLOAD_DIR / file.filename
 
-    text = DocumentService.extract_text(str(file_path))
+        # Save uploaded file
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
 
-    chunks = DocumentService.chunk_text(text)
+        # Extract text
+        text = DocumentService.extract_text(str(file_path))
 
-    return {
-        "filename": file.filename,
-        "characters": len(text),
-        "chunks": len(chunks),
-        "message": "Document processed successfully"
-    }
+        # Split into chunks
+        chunks = DocumentService.chunk_text(text)
+
+        # Return response
+        return UploadResponse(
+            filename=file.filename,
+            characters=len(text),
+            chunks=len(chunks),
+            message="Document processed successfully."
+        )
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error processing document: {str(e)}"
+        )
